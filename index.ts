@@ -6,10 +6,16 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as inquirer from 'inquirer'
 import axios from 'axios'
+import * as dotenv from 'dotenv'
 import { runGenerationLoop } from './src/generation/generation.runner'
 import { discoverTargetFiles } from './src/batch/file.finder'
 import { runBatch, findProjectRoot } from './src/batch/batch.runner'
 import { showDatasetStats, exportDatasetFiles } from './src/dataset/dataset.cli'
+
+dotenv.config({ path: path.resolve(__dirname, '../.env') })
+dotenv.config()
+
+const DEFAULT_BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3000'
 
 interface GlobalOptions {
     output?: string
@@ -37,7 +43,7 @@ const datasetCmd = program
 datasetCmd
     .command('stats')
     .description('Display statistics of collected training pairs')
-    .option('-u, --url <url>', 'Backend URL', 'http://localhost:3000')
+    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
     .action(async (opts: { url: string }) => {
         await showDatasetStats(opts.url)
     })
@@ -45,7 +51,7 @@ datasetCmd
 datasetCmd
     .command('export')
     .description('Export verified dataset pairs into ChatML or Alpaca JSONL for training')
-    .option('-u, --url <url>', 'Backend URL', 'http://localhost:3000')
+    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
     .option('-o, --output <dir>', 'Output directory for exported JSONL files', './dataset')
     .option('-f, --format <format>', 'Export format (chatml or alpaca)', 'chatml')
     .option('-s, --min-score <score>', 'Minimum evaluation score threshold (default: 65)', '65')
@@ -71,7 +77,7 @@ program
     .option('-e, --expand', 'Perform smart test expansion to cover missing methods and error branches')
     .option('-o, --output <dir>', 'Output directory for generated tests')
     .option('-d, --dry-run', 'Print generated tests without writing files')
-    .option('-u, --url <url>', 'Backend URL', 'http://localhost:3000')
+    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
     .option('-y, --yes', 'Automatically overwrite existing test files without prompting')
     .action(async (target: string | undefined, options: GlobalOptions) => {
         if (!target) {
