@@ -1,0 +1,35 @@
+name: TestGenAI CLI CI
+
+on:
+  push:
+    branches:
+      - main
+      - staging-pr
+  pull_request:
+    branches:
+      - main
+      - staging-pr
+
+jobs:
+  build:
+    name: Build & Smoke Test CLI
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build TypeScript CLI
+        run: npm run build
+
+      - name: Verify CLI entrypoint
+        run: node dist/index.js --help
