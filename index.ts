@@ -2,13 +2,32 @@
 import { Command } from 'commander'
 import chalk from 'chalk'
 import ora from 'ora'
-import axios from 'axios'
 import * as fs from 'fs'
 import * as path from 'path'
-import * as dotenv from 'dotenv'
 import * as inquirer from 'inquirer'
+import axios from 'axios'
+import * as dotenv from 'dotenv'
+import { runGenerationLoop } from './src/generation/generation.runner'
+import { discoverTargetFiles } from './src/batch/file.finder'
+import { runBatch, findProjectRoot } from './src/batch/batch.runner'
+import { showDatasetStats, exportDatasetFiles } from './src/dataset/dataset.cli'
 
+dotenv.config({ path: path.resolve(__dirname, '../.env') })
 dotenv.config()
+
+const DEFAULT_BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3000'
+
+interface GlobalOptions {
+    output?: string
+    dryRun?: boolean
+    url: string
+    yes?: boolean
+    batch?: boolean
+    onlyMissing?: boolean
+    concurrency?: string
+    minCoverage?: string
+    expand?: boolean
+}
 
 const program = new Command()
 
@@ -17,13 +36,117 @@ program
     .description('AI-powered test generator for TypeScript')
     .version('1.0.0')
 
+const datasetCmd = program
+    .command('dataset')
+    .description('Manage fine-tuning dataset pairs and export training JSONL')
+
+datasetCmd
+    .command('stats')
+    .description('Display statistics of collected training pairs')
+    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
+    .action(async (opts: { url: string }) => {
+        await showDatasetStats(opts.url)
+    })
+
+datasetCmd
+    .command('export')
+    .description('Export verified dataset pairs into ChatML or Alpaca JSONL for training')
+    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
+    .option('-o, --output <dir>', 'Output directory for exported JSONL files', './dataset')
+    .option('-f, --format <format>', 'Export format (chatml or alpaca)', 'chatml')
+    .option('-s, --min-score <score>', 'Minimum evaluation score threshold (default: 65)', '65')
+    .option('--split <split>', 'Split to export (all, train, val, or test)', 'all')
+    .option('--first-pass-only', 'Only export pairs that passed on Attempt 1')
+    .action(async (opts: { url: string; output: string; format: 'chatml' | 'alpaca'; minScore: string; split?: 'all' | 'train' | 'val' | 'test'; firstPassOnly?: boolean }) => {
+        await exportDatasetFiles({
+            url: opts.url,
+            output: opts.output,
+            format: opts.format,
+            minScore: parseInt(opts.minScore, 10) || 65,
+            split: opts.split,
+            firstPassOnly: opts.firstPassOnly,
+        })
+    })
+
 program
-    .argument('<file>', 'TypeScript file to generate tests for')
-    .option('-o, --output <dir>', 'Output directory for the generated tests')
-    .option('-d, --dry-run', 'Skip writing to file and print output')
-    .action(async (file: string, options: { output?: string, dryRun?: boolean }) => {
-        // Step 1: Resolve path
-        const filePath = path.resolve(process.cwd(), file)
+    .argument('[target]', 'File, directory, or glob pattern to generate tests for (e.g. src/user.service.ts, src/, or "**/*.service.ts")')
+    .option('-b, --batch', 'Run in batch mode for directories or wildcard patterns')
+    .option('-m, --only-missing', 'In batch mode, only generate tests for services that do not have a .spec.ts file')
+    .option('-c, --concurrency <number>', 'Number of files to process concurrently in batch mode', '1')
+    .option('-C, --min-coverage <number>', 'Target minimum code coverage percentage (default: 75)')
+    .option('-e, --expand', 'Perform smart test expansion to cover missing methods and error branches')
+    .option('-o, --output <dir>', 'Output directory for generated tests')
+    .option('-d, --dry-run', 'Print generated tests without writing files')
+    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
+    .option('-y, --yes', 'Automatically overwrite existing test files without prompting')
+    .action(async (target: string | undefined, options: GlobalOptions) => {
+        if (!target) {
+            program.help()
+            return
+        }
+
+        // ── Step 1: Health check ──
+        try {
+            await axios.get(`${options.url}/health`, { timeout: 5000 })
+        } catch {
+            console.log(chalk.red(`❌ Backend is offline (${options.url})`))
+            console.log(chalk.gray('Start backend with: npm run start:dev'))
+            process.exit(1)
+        }
+
+        const resolvedTarget = path.resolve(process.cwd(), target)
+        const isDirectory = fs.existsSync(resolvedTarget) && fs.statSync(resolvedTarget).isDirectory()
+        const isGlobPattern = target.includes('*') || target.includes('{')
+        const shouldRunBatch = options.batch || isDirectory || isGlobPattern
+
+        // ═════════════════════════════════════════════════════
+        // BATCH MODE
+        // ═════════════════════════════════════════════════════
+        if (shouldRunBatch) {
+            const rootDir = isDirectory ? resolvedTarget : process.cwd()
+            const searchPattern = isDirectory ? undefined : target
+
+            const files = discoverTargetFiles({
+                rootDir,
+                pattern: searchPattern,
+                onlyMissing: options.onlyMissing,
+            })
+
+            if (files.length === 0) {
+                console.log(chalk.yellow(`\n⚠️  No eligible TypeScript service files found matching: ${target}`))
+                if (options.onlyMissing) {
+                    console.log(chalk.gray('All matched files already have corresponding .spec.ts test files.'))
+                }
+                process.exit(0)
+            }
+
+            const projectRoot = findProjectRoot(files[0]) || process.cwd()
+            const concurrencyNumber = Math.max(1, parseInt(options.concurrency || '1', 10) || 1)
+
+            console.log(chalk.blue(`\n📂 Discovered ${files.length} file(s) for batch generation:`))
+            files.forEach((f) => console.log(chalk.gray(`  • ${path.relative(process.cwd(), f)}`)))
+
+            const minCoverageNumber = options.minCoverage
+                ? parseInt(options.minCoverage, 10) || 75
+                : 75
+
+            await runBatch({
+                files,
+                projectRoot,
+                apiUrl: options.url,
+                outputDir: options.output,
+                dryRun: options.dryRun,
+                yes: options.yes,
+                concurrency: concurrencyNumber,
+                minCoverage: minCoverageNumber,
+            })
+            return
+        }
+
+        // ═════════════════════════════════════════════════════
+        // SINGLE FILE MODE
+        // ═════════════════════════════════════════════════════
+        const filePath = resolvedTarget
 
         if (!fs.existsSync(filePath)) {
             console.log(chalk.red(`❌ File not found: ${filePath}`))
@@ -31,42 +154,71 @@ program
         }
 
         if (!filePath.endsWith('.ts')) {
-            console.log(chalk.red('❌ Only .ts files are supported.'))
+            console.log(chalk.red('❌ Only .ts files are supported'))
             process.exit(1)
         }
 
-        // Step 2: Read file
-        const fileContent = fs.readFileSync(filePath, 'utf8')
-
-        const apiUrl = process.env.TESTGENAI_API_URL || 'http://localhost:3000'
-
-        // Step 3: Health check
-        try {
-            await axios.get(`${apiUrl}/health`, { timeout: 5000 })
-        } catch (error) {
-            console.log(chalk.red(`❌ Backend is offline (${apiUrl})`))
+        const projectRoot = findProjectRoot(filePath)
+        if (!projectRoot) {
+            console.log(chalk.red('❌ Could not find project root (tsconfig.json)'))
             process.exit(1)
         }
 
-        // Step 4: Spinner
-        const spinner = ora('Generating tests...').start()
+        console.log(chalk.blue(`\n🔍 Analyzing: ${path.basename(filePath)}`))
+        console.log(chalk.gray(`📁 Project root: ${projectRoot}\n`))
+
+        const spinner = ora('Generating tests (attempt 1)...').start()
+        const minCoverageTarget = options.minCoverage
+            ? parseInt(options.minCoverage, 10) || 75
+            : 75
 
         try {
-            const generatedCode = await apiCall(fileContent, apiUrl)
+            const result = await runGenerationLoop({
+                sourceFilePath: filePath,
+                projectRoot,
+                apiUrl: options.url,
+                minCoverage: minCoverageTarget,
+                expandOnly: options.expand,
+                onAttempt: (attempt, score, statusMsg) => {
+                    if (statusMsg) {
+                        spinner.text = chalk.cyan(statusMsg)
+                    } else if (attempt > 1) {
+                        spinner.text = `Improving tests (attempt ${attempt}, score: ${score}/80)...`
+                    }
+                },
+            })
 
-            spinner.succeed(chalk.green('Tests generated successfully!'))
+            spinner.stop()
+
+            if (result.accepted) {
+                console.log(chalk.green(`✅ Tests accepted on attempt ${result.attempts}`))
+            } else {
+                console.log(chalk.yellow(`⚠️  Max attempts reached — using best result`))
+            }
+
+            console.log(chalk.gray(`📊 Score: ${result.score}/${result.maxScore}`))
+            if (result.coverageReport) {
+                const cov = result.coverageReport
+                const statusColor = cov.meetsThreshold ? chalk.green : chalk.yellow
+                console.log(
+                    statusColor(`🎯 Coverage: ${cov.overallCoveragePct}% (Methods: ${cov.methodCoveragePct}%, Branches: ${cov.branchCoveragePct}%)`)
+                )
+                if (cov.uncoveredMethods.length > 0) {
+                    console.log(chalk.yellow(`⚠️  Untested methods: ${cov.uncoveredMethods.join(', ')}`))
+                }
+            }
+            console.log(chalk.gray(`🔄 Attempts: ${result.attempts}`))
 
             if (options.dryRun) {
                 console.log(chalk.yellow('\n--- Dry Run Output ---\n'))
-                console.log(generatedCode)
+                console.log(result.specContent)
                 console.log(chalk.yellow('\n----------------------\n'))
-                return;
+                return
             }
 
-            // Step 5: Write .spec.ts
             const parsed = path.parse(filePath)
-            
             let targetDir = parsed.dir
+
             if (options.output) {
                 targetDir = path.resolve(process.cwd(), options.output)
                 if (!fs.existsSync(targetDir)) {
@@ -76,44 +228,38 @@ program
 
             const specPath = path.join(targetDir, `${parsed.name}.spec${parsed.ext}`)
 
-            if (fs.existsSync(specPath)) {
-                const answers = await inquirer.prompt([{
-                    type: 'confirm',
-                    name: 'overwrite',
-                    message: `File ${specPath} already exists. Overwrite?`,
-                    default: false
-                }])
+            if (fs.existsSync(specPath) && !options.yes) {
+                const answers = await inquirer.prompt<{ overwrite: boolean }>([
+                    {
+                        type: 'confirm',
+                        name: 'overwrite',
+                        message: `${specPath} already exists. Overwrite?`,
+                        default: false,
+                    },
+                ])
                 if (!answers.overwrite) {
-                    console.log(chalk.yellow('Skipped generation.'))
+                    console.log(chalk.yellow('Skipped.'))
                     process.exit(0)
                 }
             }
 
-            fs.writeFileSync(specPath, generatedCode, 'utf8')
+            fs.writeFileSync(specPath, result.specContent, 'utf8')
+            console.log(chalk.blue(`\n📄 Written to: ${specPath}`))
 
-            console.log(chalk.blue(`📄 Written to: ${specPath}`))
-        } catch (error) {
-            spinner.fail(chalk.red('Generation failed'))
-
-            if (axios.isAxiosError(error)) {
-                console.log(chalk.red(error.response?.data?.message ?? error.message))
-            } else if (error instanceof Error) {
-                console.log(chalk.red(error.message))
-            } else {
-                console.log(chalk.red('Unknown error'))
+            if (!result.accepted) {
+                console.log(
+                    chalk.yellow('\n⚠️  Score below threshold. Tests may need manual fixes for:')
+                )
+                console.log(chalk.gray('   - Custom DTO property names'))
+                console.log(chalk.gray('   - Internal import paths'))
+                console.log(chalk.gray('   - Custom repository method names'))
             }
-
+        } catch (error: unknown) {
+            spinner.fail(chalk.red('Generation failed'))
+            const errMsg = error instanceof Error ? error.message : String(error)
+            console.log(chalk.red(errMsg))
             process.exit(1)
         }
     })
 
 program.parse()
-
-async function apiCall(fileContent: string, apiUrl: string): Promise<string> {
-    const response = await axios.post(
-        `${apiUrl}/generate`,
-        { fileContent },
-        { timeout: 120000 }
-    )
-    return response.data
-}
