@@ -85,10 +85,13 @@ program
             return
         }
 
-        // ── Step 1: Health check ──
+        // ── Step 1: Health check (allows up to 45s for cold-start wakeups) ──
+        const healthSpinner = ora('Connecting to TestGenAI backend...').start()
         try {
-            await axios.get(`${options.url}/health`, { timeout: 5000 })
+            await axios.get(`${options.url}/health`, { timeout: 45000 })
+            healthSpinner.stop()
         } catch {
+            healthSpinner.stop()
             console.log(chalk.red(`❌ Backend is offline (${options.url})`))
             console.log(chalk.gray('Start backend with: npm run start:dev'))
             process.exit(1)
