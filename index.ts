@@ -11,11 +11,22 @@ import { runGenerationLoop } from './src/generation/generation.runner'
 import { discoverTargetFiles } from './src/batch/file.finder'
 import { runBatch, findProjectRoot } from './src/batch/batch.runner'
 import { showDatasetStats, exportDatasetFiles } from './src/dataset/dataset.cli'
+import {
+    createPatCommand,
+    listPatsCommand,
+    listSessionsCommand,
+    loginCommand,
+    logoutCommand,
+    revokePatCommand,
+    revokeSessionCommand,
+    whoamiCommand,
+} from './src/auth/auth.cli'
+import { loadCredentials } from './src/auth/token.store'
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') })
 dotenv.config()
 
-const DEFAULT_BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3000'
+const DEFAULT_BACKEND_URL = process.env.BACKEND_URL || 'https://testgenai-backend-1439.onrender.com'
 
 interface GlobalOptions {
     output?: string
@@ -31,10 +42,82 @@ interface GlobalOptions {
 
 const program = new Command()
 
+function resolveBackendUrl(cmd: Command): string {
+    return cmd.optsWithGlobals<GlobalOptions>().url || DEFAULT_BACKEND_URL
+}
+
 program
     .name('testgenai')
     .description('AI-powered test generator for TypeScript')
     .version('1.0.0')
+    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
+
+program
+    .command('login')
+    .description('Authenticate CLI with GitHub or Google via browser device flow')
+    .option('--no-browser', 'Do not open browser automatically')
+    .action(async (opts: { browser?: boolean }, cmd: Command) => {
+        await loginCommand(resolveBackendUrl(cmd), {
+            noBrowser: opts.browser === false,
+        })
+    })
+
+program
+    .command('logout')
+    .description('Revoke current CLI session and remove stored tokens')
+    .action(async (_opts: Record<string, unknown>, cmd: Command) => {
+        await logoutCommand(resolveBackendUrl(cmd))
+    })
+
+program
+    .command('whoami')
+    .description('Show currently authenticated user and quota information')
+    .action(async (_opts: Record<string, unknown>, cmd: Command) => {
+        await whoamiCommand(resolveBackendUrl(cmd))
+    })
+
+const sessionsCmd = program
+    .command('sessions')
+    .description('List or revoke active device sessions')
+
+sessionsCmd
+    .command('list', { isDefault: true })
+    .description('List active sessions')
+    .action(async (_opts: Record<string, unknown>, cmd: Command) => {
+        await listSessionsCommand(resolveBackendUrl(cmd))
+    })
+
+sessionsCmd
+    .command('revoke <sessionId>')
+    .description('Revoke a specific session ID')
+    .action(async (sessionId: string, _opts: Record<string, unknown>, cmd: Command) => {
+        await revokeSessionCommand(resolveBackendUrl(cmd), sessionId)
+    })
+
+const tokenCmd = program
+    .command('token')
+    .description('Manage Personal Access Tokens for headless CI/CD')
+
+tokenCmd
+    .command('create <name>')
+    .description('Create a new Personal Access Token')
+    .action(async (name: string, _opts: Record<string, unknown>, cmd: Command) => {
+        await createPatCommand(resolveBackendUrl(cmd), name)
+    })
+
+tokenCmd
+    .command('list')
+    .description('List active Personal Access Tokens')
+    .action(async (_opts: Record<string, unknown>, cmd: Command) => {
+        await listPatsCommand(resolveBackendUrl(cmd))
+    })
+
+tokenCmd
+    .command('revoke <tokenId>')
+    .description('Revoke a Personal Access Token')
+    .action(async (tokenId: string, _opts: Record<string, unknown>, cmd: Command) => {
+        await revokePatCommand(resolveBackendUrl(cmd), tokenId)
+    })
 
 const datasetCmd = program
     .command('dataset')
@@ -43,23 +126,21 @@ const datasetCmd = program
 datasetCmd
     .command('stats')
     .description('Display statistics of collected training pairs')
-    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
-    .action(async (opts: { url: string }) => {
-        await showDatasetStats(opts.url)
+    .action(async (_opts: Record<string, unknown>, cmd: Command) => {
+        await showDatasetStats(resolveBackendUrl(cmd))
     })
 
 datasetCmd
     .command('export')
     .description('Export verified dataset pairs into ChatML or Alpaca JSONL for training')
-    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
     .option('-o, --output <dir>', 'Output directory for exported JSONL files', './dataset')
     .option('-f, --format <format>', 'Export format (chatml or alpaca)', 'chatml')
     .option('-s, --min-score <score>', 'Minimum evaluation score threshold (default: 65)', '65')
     .option('--split <split>', 'Split to export (all, train, val, or test)', 'all')
     .option('--first-pass-only', 'Only export pairs that passed on Attempt 1')
-    .action(async (opts: { url: string; output: string; format: 'chatml' | 'alpaca'; minScore: string; split?: 'all' | 'train' | 'val' | 'test'; firstPassOnly?: boolean }) => {
+    .action(async (opts: { output: string; format: 'chatml' | 'alpaca'; minScore: string; split?: 'all' | 'train' | 'val' | 'test'; firstPassOnly?: boolean }, cmd: Command) => {
         await exportDatasetFiles({
-            url: opts.url,
+            url: resolveBackendUrl(cmd),
             output: opts.output,
             format: opts.format,
             minScore: parseInt(opts.minScore, 10) || 65,
@@ -77,7 +158,6 @@ program
     .option('-e, --expand', 'Perform smart test expansion to cover missing methods and error branches')
     .option('-o, --output <dir>', 'Output directory for generated tests')
     .option('-d, --dry-run', 'Print generated tests without writing files')
-    .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
     .option('-y, --yes', 'Automatically overwrite existing test files without prompting')
     .action(async (target: string | undefined, options: GlobalOptions) => {
         if (!target) {
@@ -94,6 +174,16 @@ program
             healthSpinner.stop()
             console.log(chalk.red(`❌ Backend is offline (${options.url})`))
             console.log(chalk.gray('Start backend with: npm run start:dev'))
+            process.exit(1)
+        }
+
+        const hasAuth =
+            Boolean(process.env.TESTGENAI_API_KEY?.trim()) ||
+            Boolean(process.env.TESTGENAI_AUTH_TOKEN?.trim()) ||
+            Boolean(loadCredentials(options.url)?.accessToken)
+        if (!hasAuth) {
+            console.log(chalk.red('❌ Authentication required.'))
+            console.log(chalk.gray(`Run: testgenai login -u ${options.url}`))
             process.exit(1)
         }
 

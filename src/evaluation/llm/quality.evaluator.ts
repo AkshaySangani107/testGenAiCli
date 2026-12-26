@@ -1,7 +1,7 @@
-import axios from 'axios'
 import * as fs from 'fs'
 import { Project } from 'ts-morph'
 import { CheckResult } from '../types'
+import { createApiClient } from '../../http/api.client'
 
 function buildCompactClass(sourceFilePath: string): string {
     const content = fs.readFileSync(sourceFilePath, 'utf8')
@@ -30,8 +30,9 @@ export async function runQualityCheck(
     const compactClass = buildCompactClass(sourceFilePath)
 
     // 2. Call backend
-    const response = await axios.post(
-        `${apiUrl}/generate/evaluate/quality`,
+    const client = createApiClient(apiUrl)
+    const response = await client.post(
+        '/generate/evaluate/quality',
         { specContent, compactClass },
         { timeout: 60000 }
     )
