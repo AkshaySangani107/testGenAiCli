@@ -1,8 +1,8 @@
-import axios from 'axios'
 import chalk from 'chalk'
 import ora from 'ora'
 import * as fs from 'fs'
 import * as path from 'path'
+import { createApiClient } from '../http/api.client'
 
 export interface DatasetStatsResponse {
     total: number
@@ -26,7 +26,8 @@ export interface ExportCliOptions {
 export async function showDatasetStats(apiUrl: string): Promise<void> {
     const spinner = ora('Fetching dataset statistics...').start()
     try {
-        const response = await axios.get<DatasetStatsResponse>(`${apiUrl}/dataset/stats`)
+        const client = createApiClient(apiUrl)
+        const response = await client.get<DatasetStatsResponse>('/dataset/stats')
         spinner.stop()
 
         const stats = response.data
@@ -59,11 +60,11 @@ export async function exportDatasetFiles(options: ExportCliOptions): Promise<voi
         ? [options.split] 
         : ['train', 'val', 'test']
 
+    const client = createApiClient(options.url)
     for (const split of splits) {
         const spinner = ora(`Exporting ${split} split (${options.format})...`).start()
         try {
-            const url = `${options.url}/dataset/export`
-            const response = await axios.get<string>(url, {
+            const response = await client.get<string>('/dataset/export', {
                 params: {
                     format: options.format,
                     split,

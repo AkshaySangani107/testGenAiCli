@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import axios from 'axios'
+import { createApiClient } from '../http/api.client'
 import { evaluate } from '../evaluation/evaluation.service'
 import { buildFeedback } from '../evaluation/feedback.builder'
 import { buildDependencyContext } from '../resolver/dependency.resolver'
@@ -35,8 +35,9 @@ async function generateSpec(
     dependencyContext: string,
     apiUrl: string
 ): Promise<string> {
-    const response = await axios.post(
-        `${apiUrl}/generate`,
+    const client = createApiClient(apiUrl)
+    const response = await client.post(
+        '/generate',
         { fileContent, dependencyContext },
         { timeout: 180000 }
     )
@@ -51,8 +52,9 @@ async function retrySpec(
     feedback: string[],
     apiUrl: string
 ): Promise<string> {
-    const response = await axios.post(
-        `${apiUrl}/generate/retry`,
+    const client = createApiClient(apiUrl)
+    const response = await client.post(
+        '/generate/retry',
         { fileContent, dependencyContext, previousSpec, feedback },
         { timeout: 180000 }
     )
@@ -68,8 +70,9 @@ async function expandSpec(
     uncoveredBranches: string[],
     apiUrl: string
 ): Promise<string> {
-    const response = await axios.post(
-        `${apiUrl}/generate/expand`,
+    const client = createApiClient(apiUrl)
+    const response = await client.post(
+        '/generate/expand',
         {
             sourceContent: fileContent,
             existingSpec,
@@ -219,7 +222,7 @@ export async function runGenerationLoop(
                 finalCoverageReport = currentReport
 
                 // Asynchronously save to spec cache in backend
-                axios.post(`${input.apiUrl}/generate/cache/save`, {
+                createApiClient(input.apiUrl).post('/generate/cache/save', {
                     sourceContent: fileContent,
                     className: path.parse(input.sourceFilePath).name,
                     specContent: bestSpec,
