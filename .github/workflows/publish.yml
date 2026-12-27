@@ -2,6 +2,8 @@ name: Publish TestGenAI CLI to npm
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -34,7 +36,7 @@ jobs:
       - name: Smoke test CLI entrypoint
         run: node dist/index.js --help
 
-      - name: Publish to npm
+      - name: Publish to npm (if new version)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -42,4 +44,14 @@ jobs:
             echo "Error: Missing NPM_TOKEN secret in GitHub repository settings."
             exit 1
           fi
+
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VER=$(node -p "require('./package.json').version")
+          PUBLISHED=$(npm view "${PKG_NAME}@${PKG_VER}" version 2>/dev/null || true)
+
+          if [ "$PUBLISHED" = "$PKG_VER" ]; then
+            echo "${PKG_NAME}@${PKG_VER} is already published on npm. Bump version in package.json to publish a new release."
+            exit 0
+          fi
+
           npm publish --access public
