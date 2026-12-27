@@ -1,5 +1,5 @@
 {
-  "name": "testgenai",
+  "name": "@akshay_sangani/testgenai",
   "version": "1.0.0",
   "description": "Autonomous AI-powered Jest unit test generator CLI for NestJS & TypeScript",
   "main": "dist/index.js",
