@@ -1,19 +1,43 @@
 {
   "name": "testgenai",
   "version": "1.0.0",
-  "description": "AI-powered test generator for TypeScript and Java",
+  "description": "Autonomous AI-powered Jest unit test generator CLI for NestJS & TypeScript",
   "main": "dist/index.js",
   "bin": {
     "testgenai": "dist/index.js"
   },
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc",
-    "dev": "ts-node src/index.ts",
+    "dev": "ts-node index.ts",
     "start": "node dist/index.js",
+    "prepublishOnly": "npm run build",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
-  "keywords": [],
-  "author": "",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "nestjs",
+    "jest",
+    "unit-test",
+    "ai",
+    "typescript",
+    "cli",
+    "testgenai"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AkshaySangani107/testGenAiCli.git"
+  },
+  "homepage": "https://github.com/AkshaySangani107/testGenAiCli#readme",
+  "bugs": {
+    "url": "https://github.com/AkshaySangani107/testGenAiCli/issues"
+  },
+  "author": "Akshay Sangani",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
