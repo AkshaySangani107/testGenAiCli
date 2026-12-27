@@ -7,13 +7,13 @@ Parses TypeScript AST dependencies locally, generates Jest `*.spec.ts` files via
 ## Installation
 
 ```bash
-npm install -g testgenai
+npm install -g @akshay_sangani/testgenai
 ```
 
 Or run without installing globally:
 
 ```bash
-npx testgenai --help
+npx @akshay_sangani/testgenai --help
 ```
 
 ## Quick Start
