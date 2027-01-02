@@ -51,7 +51,7 @@ export async function evaluate(
     ]
 
     const totalScore = checks.reduce((sum, c) => sum + c.score, 0)
-    const passed = compilation.passed && totalScore >= 48
+    const passed = compilation.passed && jest.passed && totalScore >= 48
 
     const issues: EvaluationIssue[] = []
     checks.forEach(c => issues.push(...c.issues))
