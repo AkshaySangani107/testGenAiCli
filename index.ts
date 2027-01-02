@@ -49,7 +49,7 @@ function resolveBackendUrl(cmd: Command): string {
 program
     .name('testgenai')
     .description('AI-powered test generator for TypeScript')
-    .version('1.0.0')
+    .version('1.0.1')
     .option('-u, --url <url>', 'Backend URL', DEFAULT_BACKEND_URL)
 
 program
