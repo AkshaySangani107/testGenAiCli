@@ -93,7 +93,7 @@ function writeTempSpec(
     const parsed = path.parse(sourceFilePath)
     const tempPath = path.join(
         parsed.dir,
-        `${parsed.name}.spec.tmp.ts`
+        `${parsed.name}.tmp.spec.ts`
     )
     fs.writeFileSync(tempPath, specContent)
     return tempPath
